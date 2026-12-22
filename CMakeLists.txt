@@ -2304,6 +2304,7 @@ if(WINUAE_UNIX_BUILD_EXECUTABLE)
     endfunction()
 
     add_winuae_unix_smoke_target(winuae_unix_smoke_a1200 unix-smoke-a1200.sh)
+    add_winuae_unix_smoke_target(winuae_unix_smoke_record_lock unix-smoke-record-lock.sh)
     add_winuae_unix_smoke_target(winuae_unix_smoke_a2065 unix-smoke-a2065.sh)
     add_winuae_unix_smoke_target(winuae_unix_smoke_sana2 unix-smoke-sana2.sh)
     add_winuae_unix_smoke_target(winuae_unix_smoke_driveclick unix-smoke-driveclick.sh)

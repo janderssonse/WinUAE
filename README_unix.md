@@ -720,6 +720,19 @@ cmake --build "$WINUAE_BUILD_DIR" --target winuae_unix_threading_test
 "$WINUAE_BUILD_DIR/winuae_unix_threading_test"
 ```
 
+To check queued AmigaDOS record locks on a directory volume, set
+`WINUAE_KICKSTART_ROM` to an A1200 Kickstart 3.1 ROM. The test uses
+`m68k-amigaos-gcc` (override with `WINUAE_M68K_CC`) to build the guest
+on a temporary boot volume. No Workbench installation is needed.
+
+```sh
+cmake --build "$WINUAE_BUILD_DIR" --target winuae_unix_smoke_record_lock
+```
+
+The guest checks lock handoff, exclusive ownership, release, reacquisition
+and timeout. To compare builds, run `tools/unix-smoke-record-lock.sh` with
+`WINUAE_EXE` set to each executable.
+
 To include A2065 SLIRP autoconfig in the same smoke path:
 
 ```sh

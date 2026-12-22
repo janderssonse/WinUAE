@@ -405,7 +405,8 @@ typedef struct {
 struct lockrecord
 {
 	struct lockrecord *next;
-	dpacket *packet;
+	uaecptr packet_addr;
+	uae_u32 key;
 	uae_u64 pos;
 	uae_u64 len;
 	uae_u32 mode;
@@ -4400,7 +4401,9 @@ int get_native_path(TrapContext *ctx, uae_u32 lock, TCHAR *out)
 static struct lockrecord *new_record (dpacket *packet, uae_u64 pos, uae_u64 len, uae_u32 mode, uae_u32 timeout, uae_u32 msg)
 {
 	struct lockrecord *lr = xcalloc (struct lockrecord, 1);
-	lr->packet = packet;
+	// A deferred reply outlives the stack-local dpacket.
+	lr->packet_addr = packet->packet_addr;
+	lr->key = GET_PCK_ARG1 (packet);
 	lr->pos = pos;
 	lr->len = len;
 	lr->mode = mode;
@@ -4444,9 +4447,9 @@ static void record_timeout(TrapContext *ctx, Unit *unit)
 		for (struct lockrecord *lr = unit->waitingrecords; lr; lr = lr->next) {
 			lr->timeout--;
 			if (lr->timeout == 0) {
-				Key *k = lookup_key (unit, GET_PCK_ARG1 (lr->packet));
-				PUT_PCK_RES1 (lr->packet, DOS_FALSE);
-				PUT_PCK_RES2 (lr->packet, ERROR_LOCK_TIMEOUT);
+				Key *k = lookup_key (unit, lr->key);
+				trap_put_long(ctx, lr->packet_addr + dp_Res1, DOS_FALSE);
+				trap_put_long(ctx, lr->packet_addr + dp_Res2, ERROR_LOCK_TIMEOUT);
 				// mark packet as complete
 				trap_put_long(ctx, lr->msg + 4, 0xfffffffe);
 				uae_Signal (get_long(unit->volume + 176 - 32), 1 << 13);
@@ -4466,26 +4469,29 @@ static void record_timeout(TrapContext *ctx, Unit *unit)
 
 static void record_check_waiting(TrapContext *ctx, Unit *unit)
 {
-	bool retry = true;
-	while (retry) {
-		retry = false;
-		struct lockrecord *prev = NULL;
-		for (struct lockrecord *lr = unit->waitingrecords; lr; lr = lr->next) {
-			Key *k = lookup_key (unit, GET_PCK_ARG1 (lr->packet));
-			if (!k || !record_hit (unit, k, lr->pos, lr->len, lr->mode)) {
-				if (prev)
-					prev->next = lr->next;
-				else
-					unit->waitingrecords = lr->next;
-				write_log (_T("queued record released '%s',%llud,%llu,%d,%d\n"), k->aino->nname, lr->pos, lr->len, lr->mode, lr->timeout);
-				// mark packet as complete
-				trap_put_long(ctx, lr->msg + 4, 0xffffffff);
-				xfree (lr);
-				retry = true;
-				break;
-			}
-			prev = lr;
+	struct lockrecord **link = &unit->waitingrecords;
+	while (*link) {
+		struct lockrecord *lr = *link;
+		Key *k = lookup_key (unit, lr->key);
+		if (k && record_hit (unit, k, lr->pos, lr->len, lr->mode)) {
+			link = &lr->next;
+			continue;
 		}
+		*link = lr->next;
+		uaecptr msg = lr->msg;
+		if (k) {
+			// Install the lock before replying or considering another waiter.
+			lr->next = k->record;
+			k->record = lr;
+			write_log (_T("queued record granted '%s',%llu,%llu,%u,%u\n"), k->aino->nname, lr->pos, lr->len, lr->mode, lr->timeout);
+			trap_put_long(ctx, lr->packet_addr + dp_Res1, DOS_TRUE);
+		} else {
+			write_log (_T("queued record: invalid key %u\n"), lr->key);
+			trap_put_long(ctx, lr->packet_addr + dp_Res1, DOS_FALSE);
+			trap_put_long(ctx, lr->packet_addr + dp_Res2, ERROR_OBJECT_WRONG_TYPE);
+			xfree (lr);
+		}
+		trap_put_long(ctx, msg + 4, 0xffffffff);
 	}
 }
 
